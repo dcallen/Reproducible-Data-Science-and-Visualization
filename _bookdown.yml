@@ -17,6 +17,7 @@ rmd_files: [
   "12-loops-and-joins.Rmd",
   "13-getting-neon-data.Rmd",
   "14-nmds-analysis.Rmd",
+  "15-nmds-fish-microbes.Rmd",
   "assignments.Rmd"
 ]
 new_session: yes
