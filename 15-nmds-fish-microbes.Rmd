@@ -393,7 +393,7 @@ This is a useful thing to know, because it can happen with your own data. When y
 - Scores that are much larger than 1.
 - A pile of points on top of each other.
 
-None of them is a mistake in your code. They show that the data can't support an ordination, usually because there are too few site visits, or the communities share too few taxa. We tried the usual remedies on these data: presence and absence instead of per pass, a different dissimilarity, no transformation, three dimensions, and counting by reach, to get more rows. None of them gave a usable ordination, so we won't force one. For this analysis we skip the NMDS for fish. We keep the community matrix, because the next class uses fish in another way:
+None of them is a mistake in your code. They show that the data can't support an ordination, usually because there are too few site visits, or the communities share too few taxa. If we were wanting to publish these data, we could try some remedies on these data: presence and absence instead of per pass, a different dissimilarity, no transformation, three dimensions, and counting by reach, to get more rows. But for the purposes of the class, we will skip the NMDS for fish. We keep the community matrix, because the next class uses fish in another way:
 
 ```{r, eval=FALSE}
 saveRDS(comm, "data/processed/fish_community.rds")
