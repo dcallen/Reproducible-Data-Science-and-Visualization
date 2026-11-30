@@ -1,0 +1,713 @@
+# Ordinating Fish and Microbes
+
+> **Part 2 of 3**
+>
+> **Questions**
+>
+> - How do I plot an ordination, and what can I read from it?
+> - How do I build a community matrix for fish, where the counts come from two tables and the sampling effort differs?
+> - What do I do with microbe sequences, where the counts depend on how deeply each sample was sequenced?
+> - How do I know when an ordination has failed?
+>
+> **Objectives**
+>
+> - Check an NMDS with a Shepard plot, and draw it with `ggplot2`.
+> - Save a figure to your repository with `ggsave()`.
+> - Combine two tables of counts, and divide by effort to get fish per pass.
+> - Convert sequence counts to relative abundances, and average them for each site visit.
+> - Recognize an NMDS that has failed, explain why, and decide what to do about it.
+> - Commit each script, and the figures it makes, to GitHub.
+
+In Chapter 14 we set up the repository and ran an NMDS for the macroinvertebrates. In this chapter we plot it, and then repeat the same steps for the other two groups of organisms: fish and benthic microbes. The steps are the ones you will use for your final project, so notice what stays the same, and what has to change for each kind of data.
+
+## Reopening the project
+
+If you closed RStudio since the last class, set the working directory to your repository again, and check that you are in the right place. Use your own path:
+
+```{r, eval=FALSE}
+# Mac
+setwd("/Users/yourname/Desktop/neon-streams")
+
+# Windows
+setwd("C:/Users/yourname/Desktop/neon-streams")
+
+list.files()
+#> [1] "data"    "output"  "scripts"
+```
+
+Move the Terminal to the same folder, as in Chapter 14, so that Git commands work. Then start a new script with **File > New File > R Script**, and save it as `scripts/03-plot-macroinvertebrates.R`. Each of the three groups gets its own script, and each script begins by loading the packages:
+
+```{r, eval=FALSE}
+library(tidyverse)
+library(vegan)
+```
+
+## Plotting the macroinvertebrates
+
+At the end of Chapter 14 we saved three files in `data/processed`: the community matrix, its labels, and the ordination. We don't need to repeat the analysis, because we can read them back:
+
+```{r, eval=FALSE}
+comm <- readRDS("data/processed/macroinvertebrate_community.rds")
+labels <- readRDS("data/processed/macroinvertebrate_labels.rds")
+nmds <- readRDS("data/processed/macroinvertebrate_nmds.rds")
+
+nmds$stress
+#> [1] 0.1361275
+```
+
+The stress is the number that we saw last time.
+
+### Checking the fit
+
+Before we plot, we look at how well the ordination matches the real dissimilarities. A **Shepard plot** draws each pair of site visits as a point, with the real dissimilarity on one axis and the distance between them on the ordination on the other. If the ordination is good, the points fall close to a line that rises from left to right:
+
+```{r, eval=FALSE}
+stressplot(nmds)
+```
+
+The step-shaped line is the fit that NMDS made. Because NMDS only uses ranks, the points don't need to fall on a straight line, only to rise. The more tightly they hug the line, the lower the stress.
+
+### Drawing the ordination
+
+The position of each site visit is stored in the ordination, and `scores()` extracts it. We add the labels that we saved, so that we can color the points:
+
+```{r, eval=FALSE}
+scores_df <- as.data.frame(scores(nmds, display = "sites")) %>%
+  mutate(site = labels$siteID, bout = labels$bout)
+
+head(scores_df)
+#>                  NMDS1      NMDS2 site   bout
+#> HOPB_fall   -0.4004553 -0.0581663 HOPB   fall
+#> HOPB_spring -0.5176004 -0.5591390 HOPB spring
+#> HOPB_summer -0.2462934 -0.3542647 HOPB summer
+#> LECO_fall   -0.5664272 -0.2869880 LECO   fall
+#> LECO_spring -1.0246712 -0.2710125 LECO spring
+#> LECO_summer -0.6646503 -0.1698956 LECO summer
+```
+
+This only works because `labels` has the site visits in the same order as the rows of `comm`, which is why we saved it alongside the matrix. Now the plot:
+
+```{r, eval=FALSE}
+p_inv <- ggplot(scores_df, aes(x = NMDS1, y = NMDS2, color = site, shape = bout)) +
+  geom_point(size = 3) +
+  coord_equal() +
+  theme_bw()
+
+p_inv
+```
+
+`coord_equal()` gives both axes the same scale, which matters for an ordination, because the distances between the points are the result. What do you see?
+
+- The three visits to **MAYF** (Alabama) are together at the right, far from everything else, so its communities are the most different from the others.
+- **LEWI** is at the top, and **POSE** is below it, in the upper middle.
+- **WALK** is near the center.
+- **HOPB** and **LECO** are at the left. The spring visit to LECO is the farthest left of all.
+
+Each site's three visits are clustered together, so the sites differ more from each other than the seasons do. But the plot doesn't say **why**. Streams differ in size, temperature, substrate, shading, and many other things, and the next class asks which of the variables that NEON measured line up with these differences.
+
+### Saving the figure
+
+`ggsave()` writes a plot to a file. We put it in `output/figures`, so that it's saved next to the code that made it:
+
+```{r, eval=FALSE}
+ggsave("output/figures/macroinvertebrate-nmds.png", p_inv,
+       width = 6, height = 5, dpi = 300)
+```
+
+`width` and `height` are in inches, and `dpi = 300` is a resolution suitable for printing. Save the script, then commit and push the script and the figure:
+
+```
+git add scripts output
+git commit -m "Plot macroinvertebrate NMDS"
+git push
+```
+
+## Fish
+
+Fish are a different kind of data, so we write a new script, `scripts/04-fish.R`. Start it with the same two `library()` lines, and read the fish data:
+
+```{r, eval=FALSE}
+library(tidyverse)
+library(vegan)
+
+fish <- readRDS("data/raw/fish.rds")
+names(fish)
+#>  [1] "categoricalCodes_20107"      "citation_20107_RELEASE-2026"
+#>  [3] "fsh_bulkCount"               "fsh_fieldData"
+#>  [5] "fsh_perFish"                 "fsh_perPass"
+#>  [7] "issueLog_20107"              "readme_20107"
+#>  [9] "validation_20107"            "variables_20107"
+```
+
+Three of these tables matter to us:
+
+- `fsh_perFish` has one row for each fish that was measured and identified.
+- `fsh_bulkCount` has one row for each group of fish of one species that was counted but not measured, which happens when a pass catches a lot of them.
+- `fsh_perPass` has one row for each **pass**, one trip through a stream reach with the electrofisher.
+
+To count all of the fish, we need the first two tables together. We need the third table to know how much sampling there was.
+
+### The sampling design
+
+Fish were sampled by **events**, which are one site, in one season. Each event has an `eventID`:
+
+```{r, eval=FALSE}
+fish$fsh_perPass %>%
+  count(eventID)
+#>                            eventID  n
+#> 1                   HOPB.2024.fall 12
+#> 2                 HOPB.2024.spring  9
+#> 3                   LECO.2024.fall 12
+#> 4                 LECO.2024.spring  9
+#> 5                   LEWI.2024.fall  8
+#> 6                 LEWI.2024.spring  7
+#> 7  LEWI.2024.spring.netCompromised  1
+#> 8                   MAYF.2024.fall  4
+#> 9                 MAYF.2024.spring  5
+#> 10                 POSE.2024.fall  8
+#> 11               POSE.2024.spring  8
+#> 12                 WALK.2024.fall 12
+#> 13               WALK.2024.spring 12
+```
+
+There are two differences from the macroinvertebrates. First, fish were sampled only in spring and fall, so there are 12 site visits, and not 18. Second, one event, `LEWI.2024.spring.netCompromised`, has only one pass. Let's see why:
+
+```{r, eval=FALSE}
+fish$fsh_perPass %>%
+  filter(eventID == "LEWI.2024.spring.netCompromised") %>%
+  select(eventID, passNumber, netIntegrity)
+#>                           eventID passNumber                          netIntegrity
+#> 1 LEWI.2024.spring.netCompromised          1 >10% compromised, extent not recorded
+```
+
+The net that blocks the ends of the reach was damaged, so fish could have escaped, and the count is not reliable. We'll leave it out. We'll store its name in an object, so that we can use it for all three tables:
+
+```{r, eval=FALSE}
+bad_event <- "LEWI.2024.spring.netCompromised"
+```
+
+Leaving data out is a decision, so it belongs in the script, where someone else can see it and change it.
+
+### Counting the fish
+
+The measured fish have one row for each fish, so we count the rows for each event and species, with `count()`:
+
+```{r, eval=FALSE}
+measured <- fish$fsh_perFish %>%
+  filter(eventID != bad_event) %>%
+  count(eventID, scientificName, name = "count")
+
+head(measured, 4)
+#>             eventID          scientificName count
+#> 1    HOPB.2024.fall   Rhinichthys atratulus   225
+#> 2    HOPB.2024.fall             Salmo salar    67
+#> 3    HOPB.2024.fall   Salvelinus fontinalis    51
+#> 4    HOPB.2024.fall Semotilus atromaculatus   197
+```
+
+`name = "count"` names the new column. The bulk counts already have the number of fish in a column called `bulkFishCount`, so we select the columns that we need, and rename that one to match:
+
+```{r, eval=FALSE}
+bulk <- fish$fsh_bulkCount %>%
+  filter(eventID != bad_event) %>%
+  select(eventID, scientificName, count = bulkFishCount)
+
+head(bulk, 3)
+#>            eventID     scientificName count
+#> 1 HOPB.2024.spring Rhinichthys atratulus    24
+#> 2 LEWI.2024.spring     Cottus girardi    79
+#> 3 LEWI.2024.spring     Cottus girardi    68
+
+sum(measured$count)
+#> [1] 4335
+
+sum(bulk$count)
+#> [1] 1176
+```
+
+We have 4,335 measured fish and 1,176 bulk counted fish. Now that both tables have the same three columns, `bind_rows()` stacks them. Then we add up the counts for each event and species, as we did with the macroinvertebrates, because some species appear in both tables, and in several rows of the bulk table:
+
+```{r, eval=FALSE}
+fish_counts <- bind_rows(measured, bulk) %>%
+  group_by(eventID, scientificName) %>%
+  summarise(count = sum(count), .groups = "drop")
+
+nrow(fish_counts)
+#> [1] 75
+
+sum(fish_counts$count)
+#> [1] 5511
+
+n_distinct(fish_counts$scientificName)
+#> [1] 35
+```
+
+The total is 5,511, which is 4,335 plus 1,176, so no fish were lost or invented. There are 75 combinations of event and species, and 35 species.
+
+### Fish per pass
+
+The streams were not all fished equally hard. At HOPB and WALK there were 12 passes, but MAYF was fished with 4 passes in the fall. More passes catch more fish, so we can't compare raw counts. Instead we divide by the number of passes, which gives the **fish per pass**, a measure of catch per unit effort. Each row of `fsh_perPass` is one pass, so we count its rows:
+
+```{r, eval=FALSE}
+passes <- fish$fsh_perPass %>%
+  filter(eventID != bad_event) %>%
+  count(eventID, name = "passes")
+```
+
+Then we join the passes to the counts, divide, and split `eventID` into its three parts. `separate()` cuts one column into several at each place where the `sep` text appears. The `\\.` means a full stop, because a bare `.` has a special meaning in this kind of pattern:
+
+```{r, eval=FALSE}
+fish_long <- fish_counts %>%
+  left_join(passes, by = "eventID") %>%
+  mutate(per_pass = count / passes) %>%
+  separate(eventID, into = c("siteID", "year", "bout"), sep = "\\.")
+
+head(fish_long, 4)
+#> # A tibble: 4 x 7
+#>   siteID year  bout  scientificName          count passes per_pass
+#>   <chr>  <chr> <chr> <chr>                   <int>  <int>    <dbl>
+#> 1 HOPB   2024  fall  Rhinichthys atratulus     328     12    27.3
+#> 2 HOPB   2024  fall  Salmo salar                67     12     5.58
+#> 3 HOPB   2024  fall  Salvelinus fontinalis      51     12     4.25
+#> 4 HOPB   2024  fall  Semotilus atromaculatus   214     12    17.8
+```
+
+### The community matrix
+
+From here the steps are the ones we used for the macroinvertebrates: `pivot_wider()` makes the matrix, and we split off the labels:
+
+```{r, eval=FALSE}
+wide <- fish_long %>%
+  select(siteID, bout, scientificName, per_pass) %>%
+  pivot_wider(names_from = scientificName, values_from = per_pass, values_fill = 0)
+
+dim(wide)
+#> [1] 12 37
+
+comm <- wide %>%
+  select(-siteID, -bout) %>%
+  as.data.frame()
+
+rownames(comm) <- paste(wide$siteID, wide$bout, sep = "_")
+
+comm[1:4, 1:2]
+#>             Rhinichthys atratulus Salmo salar
+#> HOPB_fall                27.33333    5.583333
+#> HOPB_spring              27.77778    3.111111
+#> LECO_fall                27.08333    0.000000
+#> LECO_spring              21.88889    0.000000
+
+range(rowSums(comm))
+#> [1] 17.83333 94.00000
+
+sum(colSums(comm) == 0)
+#> [1] 0
+```
+
+We have 12 site visits and 35 species, and no row or column is empty. The smallest catch is about 18 fish per pass.
+
+### Running the NMDS
+
+We run it exactly as before:
+
+```{r, eval=FALSE}
+set.seed(42)
+nmds <- metaMDS(comm, distance = "bray", k = 2, trymax = 100, trace = 0)
+#> Warning message:
+#> In metaMDS(comm, distance = "bray", k = 2, trymax = 100, trace = 0) :
+#>   stress is (nearly) zero: you may have insufficient data
+
+nmds
+#>
+#> Call:
+#> metaMDS(comm = comm, distance = "bray", k = 2, trymax = 100,      trace = 0)
+#>
+#> global Multidimensional Scaling using monoMDS
+#>
+#> Data:     wisconsin(sqrt(comm))
+#> Distance: bray
+#>
+#> Dimensions: 2
+#> Stress:     8.986448e-05
+#> Stress type 1, weak ties
+#> Best solution was repeated 2 times in 20 tries
+#> The best solution was from try 10 (random start)
+#> Scaling: centring, PC rotation, halfchange scaling
+#> Species: expanded scores based on 'wisconsin(sqrt(comm))'
+```
+
+This time R gave us a warning, and the result looks too good. A stress of 0.00009 is far below 0.1, and last time we said that below 0.1 is good. But a stress of nearly zero would mean that the plot matches the dissimilarities perfectly, and with real data that almost never happens. Before we trust it, we look at the positions of the points:
+
+```{r, eval=FALSE}
+round(scores(nmds, display = "sites"), 1)
+#>              NMDS1 NMDS2
+#> HOPB_fall   -732.8 -22.5
+#> HOPB_spring -732.7 -22.5
+#> LECO_fall   -733.9 -22.1
+#> LECO_spring -733.8 -22.3
+#> LEWI_fall   -730.1  89.6
+#> LEWI_spring -730.1  89.4
+#> MAYF_fall   3662.7   0.0
+#> MAYF_spring 3664.1  -0.1
+#> POSE_fall   -732.9 -21.9
+#> POSE_spring -732.9 -21.9
+#> WALK_fall   -733.8 -22.9
+#> WALK_spring -733.7 -22.9
+```
+
+The macroinvertebrate scores were between -1 and 1. These are in the thousands. HOPB, LECO, POSE, and WALK are all at almost the same point, LEWI is a little way away, and MAYF is thousands of units from everything else. This is not a map of the communities. The ordination has failed, even though the stress looks excellent.
+
+### Why it failed
+
+Remember that NMDS only uses the ranks of the dissimilarities. To see what it was given, we calculate the dissimilarities ourselves, on the same transformed data that `metaMDS()` used:
+
+```{r, eval=FALSE}
+d <- vegdist(wisconsin(sqrt(comm)), method = "bray")
+
+round(summary(as.vector(d)), 2)
+#>    Min. 1st Qu.  Median    Mean 3rd Qu.    Max.
+#>    0.25    0.74    0.81    0.81    0.98    1.00
+
+sum(d >= 0.999)
+#> [1] 8
+
+length(d)
+#> [1] 66
+```
+
+There are 66 pairs of site visits, and for 8 of them the dissimilarity is 1, the maximum, which means that the two visits share no species at all. Half of the pairs have a dissimilarity above 0.81. And how many species were found at each visit?
+
+```{r, eval=FALSE}
+rowSums(comm > 0)
+#>   HOPB_fall HOPB_spring   LECO_fall LECO_spring   LEWI_fall LEWI_spring
+#>           4           5           5           4           7           5
+#>   MAYF_fall MAYF_spring   POSE_fall POSE_spring   WALK_fall WALK_spring
+#>          15          17           5           4           2           2
+```
+
+`comm > 0` is `TRUE` wherever a species was caught, and `rowSums()` counts the `TRUE`s. Most site visits have only 2 to 7 species, while MAYF has 15 and 17. The fish communities at the different sites are almost completely different from each other, while the spring and fall visits to the same site are alike. That leaves 12 points in a few tight clumps, with almost nothing connecting the clumps. NMDS only has to put the points in the right order, and with clumps like these it can do that with the clumps in practically any positions, as far apart as it likes, so the stress is nearly zero. The distances between clumps carry no information, and the result tells us nothing beyond what the table of dissimilarities already says.
+
+This is a useful thing to know, because it can happen with your own data. When you run an NMDS, check these things before you trust it:
+
+- The warning `stress is (nearly) zero`.
+- Scores that are much larger than 1.
+- A pile of points on top of each other.
+
+None of them is a mistake in your code. They show that the data can't support an ordination, usually because there are too few site visits, or the communities share too few taxa. We tried the usual remedies on these data: presence and absence instead of per pass, a different dissimilarity, no transformation, three dimensions, and counting by reach, to get more rows. None of them gave a usable ordination, so we won't force one. For this analysis we skip the NMDS for fish. We keep the community matrix, because the next class uses fish in another way:
+
+```{r, eval=FALSE}
+saveRDS(comm, "data/processed/fish_community.rds")
+saveRDS(wide[, c("siteID", "bout")], "data/processed/fish_labels.rds")
+```
+
+Save the script, then commit and push:
+
+```
+git add scripts data/processed
+git commit -m "Build fish community matrix"
+git push
+```
+
+Knowing when a method doesn't work is part of the analysis, and in your final project it's fine to write that in your report.
+
+## Benthic microbes
+
+The last group is the microbes that live on the stream bed. The sequencing data are in the `microbe_taxonomy.rds` file. Start a new script, `scripts/05-microbes.R`, with the two `library()` lines, and read the data. This file is big, so it can take a few seconds:
+
+```{r, eval=FALSE}
+library(tidyverse)
+library(vegan)
+
+microbes <- readRDS("data/raw/microbe_taxonomy.rds")
+names(microbes)
+#>  [1] "categoricalCodes_20086"           "citation_20086_RELEASE-2026"
+#>  [3] "issueLog_20086"                   "mct_benthicPerSampleTaxonomy_16S"
+#>  [5] "mct_benthicPerSampleTaxonomy_ITS" "mct_benthicSampleMetadata_16S"
+#>  [7] "mct_benthicSampleMetadata_ITS"    "mct_taxonTableLabSummary"
+#>  [9] "readme_20086"                     "validation_20086"
+#> [11] "variables_20086"
+```
+
+There are two sets of tables, `16S` and `ITS`, because NEON sequences two different genes. **16S** is a gene that bacteria and archaea have, and it's the standard way to tell them apart. **ITS** is used for fungi. We'll use 16S, because bacteria and archaea are the most numerous microbes on the stream bed. In each set there are two tables: one with what was found in each sample, and one with information about each sample, called the metadata:
+
+```{r, eval=FALSE}
+tax <- microbes$mct_benthicPerSampleTaxonomy_16S
+meta <- microbes$mct_benthicSampleMetadata_16S
+
+dim(tax)
+#> [1] 259624     24
+
+dim(meta)
+#> [1] 111  29
+```
+
+The metadata have 111 rows, one for each sample. The taxonomy has 259,624 rows, one for each taxon found in each sample. The columns that we need are:
+
+```{r, eval=FALSE}
+tax %>%
+  select(dnaSampleID, domain, genus, individualCount) %>%
+  head(4)
+#>                        dnaSampleID   domain          genus individualCount
+#> 1 HOPB.20240429.EPILITHON.1.DNA-DNA1 Bacteria Bradyrhizobium            1513
+#> 2 HOPB.20240429.EPILITHON.1.DNA-DNA1 Bacteria    Limnoglobus             108
+#> 3 HOPB.20240429.EPILITHON.1.DNA-DNA1 Bacteria    Asprobacter              46
+#> 4 HOPB.20240429.EPILITHON.1.DNA-DNA1 Bacteria   Dysgonomonas               6
+```
+
+`dnaSampleID` identifies the sample, and links to the metadata. `individualCount` is the number of **reads**, the number of times that a piece of DNA matched that taxon. It is not a count of cells, because a microbe can have more than one copy of the gene, and because DNA is copied unevenly in the laboratory. So reads are a relative measure, and the way that we use them has to respect that.
+
+### Choosing what to keep
+
+Even though the gene is 16S, the table has a few rows that aren't bacteria or archaea:
+
+```{r, eval=FALSE}
+tax %>%
+  count(domain)
+#>      domain      n
+#> 1   Archaea   2823
+#> 2  Bacteria 256554
+#> 3 Eukaryota    247
+```
+
+The eukaryotes, such as the chloroplasts of algae, are 247 rows. We keep only the bacteria and archaea:
+
+```{r, eval=FALSE}
+microbes_ba <- tax %>%
+  filter(domain %in% c("Bacteria", "Archaea"))
+
+nrow(microbes_ba)
+#> [1] 259377
+```
+
+`%in%` is `TRUE` when a value is in the list on its right. We also have to decide on a taxonomic level, as we did for the macroinvertebrates. We'll use the **genus**, which is fine enough to be informative, and coarse enough that the same group can be compared among samples. Some reads can't be placed in a genus, and we would need to drop those. Let's check how many:
+
+```{r, eval=FALSE}
+sum(is.na(microbes_ba$genus) | microbes_ba$genus == "")
+#> [1] 0
+
+n_distinct(microbes_ba$genus)
+#> [1] 2077
+```
+
+`is.na()` is `TRUE` for a missing value, and `|` means "or". None are missing, so every read has a genus, and we lose nothing. This table only has the reads that were placed in a genus, so reads that couldn't be classified that finely aren't in it. There are 2,077 genera. Some of the names, such as `Subdivision3_genera_incertae_sedis`, are placeholders for groups of uncertain placement, and we keep them as they are, because each is still a distinct group.
+
+### Linking samples to site visits
+
+The metadata have the site and the date of each sample. We sort each date into a bout again, with `case_when()` and the month, as in Chapter 14. March and April are spring, July is summer, and September and October are fall:
+
+```{r, eval=FALSE}
+samples <- meta %>%
+  mutate(month = as.integer(format(as.Date(collectDate), "%m")),
+         bout = case_when(month %in% c(3, 4) ~ "spring",
+                          month == 7 ~ "summer",
+                          month %in% c(9, 10) ~ "fall")) %>%
+  select(dnaSampleID, siteID, bout)
+
+sum(is.na(samples$bout))
+#> [1] 0
+
+samples %>%
+  count(siteID, bout) %>%
+  pivot_wider(names_from = bout, values_from = n)
+#> # A tibble: 6 x 4
+#>   siteID  fall spring summer
+#>   <chr>  <int>  <int>  <int>
+#> 1 HOPB       3      8      8
+#> 2 LECO       3      8      7
+#> 3 LEWI       5      7      7
+#> 4 MAYF       3      8      8
+#> 5 POSE       3      8      9
+#> 6 WALK      NA      8      8
+```
+
+Every sample was given a bout. There are some features of this design to remember. WALK has no fall sample, so we'll have 17 site visits, and not 18. The number of samples varies from 3 to 9 per visit. And each visit includes samples from different surfaces, such as rocks and sand, which are in the sample names as `EPILITHON` and `EPIPSAMMON`. We'll average them together, as we did with the pools and riffles for macroinvertebrates, but you could also analyze them separately.
+
+### Relative abundance
+
+Samples can be sequenced to different depths, so that, for example, one sample has five times as many reads as another. A taxon would look more common in the first sample just because there are more reads. We correct for this with **relative abundance**: for each sample, we divide the reads of each genus by the total reads in that sample, so that the numbers are proportions, and add up to 1. First we add up the reads for each sample and genus. Then we use `group_by()` and `mutate()`, which, unlike `summarise()`, keeps all the rows, and adds the proportion to each:
+
+```{r, eval=FALSE}
+genus_counts <- microbes_ba %>%
+  group_by(dnaSampleID, genus) %>%
+  summarise(reads = sum(individualCount), .groups = "drop")
+
+sample_prop <- genus_counts %>%
+  group_by(dnaSampleID) %>%
+  mutate(prop = reads / sum(reads)) %>%
+  ungroup()
+
+sample_prop %>%
+  group_by(dnaSampleID) %>%
+  summarise(total = sum(prop)) %>%
+  pull(total) %>%
+  range()
+#> [1] 1 1
+```
+
+The check at the end adds up the proportions in each sample, and every sample's total is 1, so each sample is a complete set of proportions. The most abundant genus in the first sample makes up about 6% of its reads:
+
+```{r, eval=FALSE}
+sample_prop %>%
+  arrange(dnaSampleID, desc(prop)) %>%
+  head(3)
+#> # A tibble: 3 x 4
+#>   dnaSampleID                      genus           reads   prop
+#>   <chr>                            <chr>           <int>  <dbl>
+#> 1 HOPB.20240429.EPILITHON.1.DNA-DNA1 Dulcicalothrix  16159 0.0624
+#> 2 HOPB.20240429.EPILITHON.1.DNA-DNA1 Romeriopsis     15820 0.0611
+#> 3 HOPB.20240429.EPILITHON.1.DNA-DNA1 Hyphomicrobium  12799 0.0495
+```
+
+### From samples to site visits
+
+We now have proportions for each sample, and want one set for each site visit. As before, the samples within a visit are pieces of the same stream, so we average their proportions. A genus that is missing from a sample has no row in `sample_prop`, which means that it should count as 0 in the average. So we add up the proportions for the visit, and divide by the number of samples in the visit, and not by the number of rows:
+
+```{r, eval=FALSE}
+n_per_visit <- samples %>%
+  count(siteID, bout, name = "n_samples")
+
+visit_prop <- sample_prop %>%
+  left_join(samples, by = "dnaSampleID") %>%
+  group_by(siteID, bout, genus) %>%
+  summarise(total = sum(prop), .groups = "drop") %>%
+  left_join(n_per_visit, by = c("siteID", "bout")) %>%
+  mutate(mean_prop = total / n_samples)
+
+head(visit_prop, 3)
+#> # A tibble: 3 x 6
+#>   siteID bout  genus                    total n_samples  mean_prop
+#>   <chr>  <chr> <chr>                    <dbl>     <int>      <dbl>
+#> 1 HOPB   fall  Abditibacterium     0.000150          3 0.0000500
+#> 2 HOPB   fall  Acanthopleuribacter 0.0000917         3 0.0000306
+#> 3 HOPB   fall  Acerihabitans       0.0000227         3 0.00000757
+```
+
+Dividing by the number of samples in the visit, even for a genus that appeared in only some of them, is what treats the missing samples as zeros. Now the matrix:
+
+```{r, eval=FALSE}
+wide <- visit_prop %>%
+  select(siteID, bout, genus, mean_prop) %>%
+  pivot_wider(names_from = genus, values_from = mean_prop, values_fill = 0)
+
+dim(wide)
+#> [1]   17 2079
+
+comm <- wide %>%
+  select(-siteID, -bout) %>%
+  as.data.frame()
+
+rownames(comm) <- paste(wide$siteID, wide$bout, sep = "_")
+
+range(rowSums(comm))
+#> [1] 1 1
+
+sum(colSums(comm) == 0)
+#> [1] 0
+```
+
+There are 17 site visits and 2,077 genera, and each row still adds up to 1, because an average of proportions is a proportion.
+
+### Running the NMDS
+
+```{r, eval=FALSE}
+set.seed(42)
+nmds <- metaMDS(comm, distance = "bray", k = 2, trymax = 100, trace = 0)
+nmds
+#>
+#> Call:
+#> metaMDS(comm = comm, distance = "bray", k = 2, trymax = 100,      trace = 0)
+#>
+#> global Multidimensional Scaling using monoMDS
+#>
+#> Data:     comm
+#> Distance: bray
+#>
+#> Dimensions: 2
+#> Stress:     0.08031973
+#> Stress type 1, weak ties
+#> Best solution was repeated 4 times in 20 tries
+#> The best solution was from try 1 (random start)
+#> Scaling: centring, PC rotation, halfchange scaling
+#> Species: expanded scores based on 'comm'
+```
+
+The stress is 0.08, which is below 0.1, and four of the random starts found the same answer. This is a good ordination. This time the output says `Data: comm`, and not `wisconsin(sqrt(comm))`, because `metaMDS()` only transforms data when the values are large. Proportions between 0 and 1 are already on a small scale, so it left them alone.
+
+We check the fit, and plot it, the same way as for the macroinvertebrates:
+
+```{r, eval=FALSE}
+stressplot(nmds)
+
+scores_df <- as.data.frame(scores(nmds, display = "sites")) %>%
+  mutate(site = wide$siteID, bout = wide$bout)
+
+p_mic <- ggplot(scores_df, aes(x = NMDS1, y = NMDS2, color = site, shape = bout)) +
+  geom_point(size = 3) +
+  coord_equal() +
+  theme_bw()
+
+p_mic
+```
+
+What do you see?
+
+- The three visits to **MAYF** are together at the far left, as close to each other as they are far from everything else. MAYF is also the most different site for macroinvertebrates.
+- The three visits to **LEWI** are tightly clustered at the top.
+- **WALK** is at the far right, and has only two points.
+- **HOPB**, **LECO**, and **POSE** are spread out. Their points are not close together, so for these streams, season matters more to the microbes than it did to the macroinvertebrates. In each of them, the fall visit is the one that is farthest to the left.
+
+There is a reason to be careful about the fall visits. Most of them have only 3 samples, compared with 7 to 9 for the other seasons, so their averages are less certain. We can't tell from this plot whether the shift is a real seasonal change, or partly due to having fewer samples.
+
+Save the matrix and the figure, and commit:
+
+```{r, eval=FALSE}
+saveRDS(comm, "data/processed/microbe_community.rds")
+saveRDS(wide[, c("siteID", "bout")], "data/processed/microbe_labels.rds")
+saveRDS(nmds, "data/processed/microbe_nmds.rds")
+
+ggsave("output/figures/microbe-nmds.png", p_mic, width = 6, height = 5, dpi = 300)
+```
+
+```
+git add scripts data/processed output
+git commit -m "Add microbe community matrix, NMDS, and plot"
+git push
+```
+
+## Comparing the three groups
+
+We ran the same workflow three times, and each group needed something different:
+
+| | Macroinvertebrates | Fish | Microbes |
+|---|---|---|---|
+| Site visits | 18 | 12 | 17 |
+| Taxa | 378 (lowest practical taxon) | 35 species | 2,077 genera |
+| Adjusted for | Area sampled (density) | Effort (per pass) | Sequencing depth (proportion) |
+| Stress | 0.14 | nearly 0: failed | 0.08 |
+
+The steps are the same, so that the matrix comes from a long table, an NMDS is checked, and the result is saved. What changes is what makes counts comparable between samples. For macroinvertebrates it's the area of the stream bed, for fish it's the number of passes, and for microbes it's the total number of reads. When you collect your own data, ask first what a count depends on besides the abundance of the organism.
+
+The macroinvertebrates and the microbes agree on some things. MAYF stands apart, and LEWI is a separate group. That suggests that something about the streams themselves is behind the differences, which is what we test next.
+
+## If something goes wrong
+
+- **`Error: object 'comm' not found`, or `'wide' not found`.** You haven't run the earlier lines of this script in this session. Run the script from the top.
+- **`cannot open the connection` when reading `data/processed/...rds`.** The Chapter 14 script didn't save the file, or your working directory isn't `neon-streams`. Check `getwd()`, and `list.files("data/processed")`.
+- **The plot has no colors, or the points are all the same shape.** The labels are in a different order from the rows, or `site` and `bout` weren't added. Check `head(scores_df)`, and make sure you've used the `wide` or `labels` from the same script.
+- **`Error in ggsave(...)`: cannot open file.** The folder `output/figures` doesn't exist. Make it with `dir.create(file.path("output", "figures"), recursive = TRUE)`.
+- **`Column ... doesn't exist` in the fish code.** A table's columns may differ between data releases. Check `names(fish$fsh_perFish)`, and use the names that you see.
+- **R runs out of memory, or the microbe file is slow to open.** The file is large. Close other programs, and don't run the read line more than once.
+- **`stress is (nearly) zero`.** Your data have too few site visits, or the communities share too few taxa. Check the scores and the dissimilarities, as we did for fish. Don't use the ordination.
+- **The stress is above 0.2.** The plot is a poor picture of the data. Try `k = 3`, or look for a site visit that's much more unusual than the rest.
+- **`git push` is rejected, or asks for a login again.** See the troubleshooting list in Chapter 14.
+
+## Key points
+
+- An NMDS needs checking before it is plotted: look at the stress, the Shepard plot, and the size of the scores.
+- Plot an ordination with `scores()` and `ggplot2`, keep the labels in the same row order as the matrix, and use `coord_equal()`.
+- `ggsave()` saves a figure into `output/figures`, and the figure goes into Git with the code that made it.
+- Fish counts come from two tables, measured fish and bulk counts, so combine them with `bind_rows()` before you add them up. Divide by the number of passes so that sites with different effort can be compared.
+- Microbe reads depend on sequencing depth, so convert them to relative abundance, and average the proportions of the samples in a site visit, counting a missing genus as zero.
+- A stress of nearly zero, scores in the thousands, or piles of identical points means that the ordination has failed, not that it is perfect. Too few site visits that share too few taxa can cause it.
+- Leaving out data, like the damaged net for fish, or choosing a taxonomic level, is a decision, so record it in the script.
+- Each group of organisms needs its own correction to make counts comparable, so ask what a count depends on besides abundance.
