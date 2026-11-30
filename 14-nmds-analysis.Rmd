@@ -30,7 +30,7 @@ We'll start this class by setting up a repository for the project, the same way 
 
 ## Setting up the repository
 
-A repository is the right home for an analysis like this, and it is what you will build for your final project. We'll use the same structure that you used in Chapter 1, and we'll go through every step, including the login, which is where most problems happen.
+A repository is the right home for an analysis like this, and it is what you will build for your final project. We'll build the project folder on your computer first, with the data in it, and then connect it to a new repository on GitHub. We'll go through every step, including the login, which is where most problems happen.
 
 ### Check that Git is ready
 
@@ -54,16 +54,70 @@ git config --global user.name "First Last"
 git config --global user.email "you@example.com"
 ```
 
+### Make the project folder
+
+We'll make a folder called `neon-streams` on your Desktop, next to your `neon-data` folder from Chapter 13. In R, set the working directory to your Desktop, make the folder, and move into it. Use your own user name in the path:
+
+```{r, eval=FALSE}
+# Mac
+setwd("/Users/yourname/Desktop")
+
+# Windows
+setwd("C:/Users/yourname/Desktop")
+
+dir.create("neon-streams")
+setwd("neon-streams")
+getwd()
+```
+
+`getwd()` should print a path that ends in `neon-streams`. Now make the same folders as in your final project:
+
+```{r, eval=FALSE}
+dir.create("scripts")
+dir.create(file.path("data", "raw"), recursive = TRUE)
+dir.create(file.path("data", "processed"))
+dir.create(file.path("output", "figures"), recursive = TRUE)
+```
+
+**Keep the raw data out of GitHub.** `.gitignore` is a list of files and folders that Git should leave alone. The NEON files are large, and GitHub rejects any file over 100 MB. And we don't need them in the repository, because anyone can rebuild `data/raw` by running your download script. So the repository holds the code that gets the data, and not the data. For your own final project, the raw data files are small enough to commit, and committing them is the right choice, because you can't always download them again. Make the file with one line:
+
+```{r, eval=FALSE}
+writeLines("data/raw/", ".gitignore")
+```
+
+We make it now, before anything is added to Git, so that Git never sees the data.
+
+**Move your Chapter 13 files in.** Do this by hand, in Finder (Mac) or File Explorer (Windows):
+
+1. Open your `neon-data` folder, and then its `raw` folder. Select all ten `.rds` files, and copy them.
+2. Open `neon-streams`, then `data`, then `raw`, and paste them.
+3. Copy `01-download-neon.R` from `neon-data` into the `scripts` folder of `neon-streams`.
+
+Back in R, check that everything arrived:
+
+```{r, eval=FALSE}
+list.files("data/raw")
+list.files("scripts")
+```
+
+The first line should show all ten `.rds` files, and the second the download script. Now open `scripts/01-download-neon.R`, and update the line that says where the files go, because they are now in `data/raw`:
+
+```{r, eval=FALSE}
+neon_dir <- file.path("data", "raw")
+```
+
+Run the `library()` lines at the top of the script, and then the code from `sites <-` to the end of the loop. Select those lines, and press Ctrl+Enter (Cmd+Enter on a Mac). It should print `was already downloaded` for every product, and download nothing, because the files are already there. That tells you that the script works from the new folder.
+
 ### Make the repository on GitHub
 
 On github.com, click the **+** at the top right, and choose **New repository**. Fill in the form:
 
 - **Repository name:** `neon-streams`
 - **Public**
-- Tick **Add a README file**.
-- Under **Add .gitignore**, choose the **R** template.
+- Leave **Add a README file** **unticked**.
+- Leave **Add .gitignore** set to **No .gitignore**.
 
-Click **Create repository**. The page that opens is your repository, and the address in your browser is its URL, which looks like `https://github.com/your-username/neon-streams`.
+We leave these off because the repository has to be completely empty. We already have our own `.gitignore`, and files made on GitHub would clash with the ones on your computer. Click **Create repository**. The page that opens shows the repository's address, which looks like `https://github.com/your-username/neon-streams.git`. Keep it open, because we need the address in a minute.
 
 ### Make a personal access token
 
@@ -78,35 +132,9 @@ When you push to GitHub, Git has to prove who you are, and GitHub doesn't accept
 
 GitHub shows the token **once**, so copy it now, and keep the page open until you have used it. Treat it like a password: don't put it in a script, an email, or a screenshot, because anyone who has it can change your repositories. If it leaks, delete it on the same page, and make another. GitHub also cancels tokens that it finds in public places.
 
-### Clone the repository
+### Turn the folder into a repository
 
-Cloning downloads a copy of the repository to your computer, and connects it to the original on GitHub. We'll put it on your Desktop, in a folder called `neon-streams`, next to your `neon-data` folder. In the Terminal, run the command for your computer, with your own user name in the path and your own GitHub user name in the address:
-
-```
-# Mac
-git clone https://github.com/your-username/neon-streams.git ~/Desktop/neon-streams
-
-# Windows
-git clone https://github.com/your-username/neon-streams.git C:/Users/yourname/Desktop/neon-streams
-```
-
-The first part is the address of your repository, and the second part is where to put the copy. Git doesn't ask for a password, because the repository is public, and cloning only reads from it. When it finishes, check what you have:
-
-```
-git -C ~/Desktop/neon-streams status
-```
-
-On Windows, write `C:/Users/yourname/Desktop/neon-streams` instead of `~/Desktop/neon-streams`. It should say `On branch main` and `nothing to commit, working tree clean`. Then in RStudio, set the working directory to the new folder, as in Chapter 6, and move the Terminal there too. Use your own path:
-
-```{r, eval=FALSE}
-# Mac
-setwd("/Users/yourname/Desktop/neon-streams")
-
-# Windows
-setwd("C:/Users/yourname/Desktop/neon-streams")
-
-getwd()
-```
+So far `neon-streams` is an ordinary folder. Git only tracks a folder after you tell it to. Move the Terminal to the folder, with the command for your computer and your own user name in the path:
 
 ```
 # Mac
@@ -116,64 +144,38 @@ cd ~/Desktop/neon-streams
 cd C:/Users/yourname/Desktop/neon-streams
 ```
 
-From now on, run every Git command in this Terminal, in this folder. If you aren't sure where the Terminal is, `pwd` prints its folder.
-
-**Make the folders.** Make the same folders as in your final project:
-
-```{r, eval=FALSE}
-dir.create("scripts")
-dir.create(file.path("data", "raw"), recursive = TRUE)
-dir.create(file.path("data", "processed"))
-dir.create(file.path("output", "figures"), recursive = TRUE)
-```
-
-**Keep the raw data out of GitHub.** Open the `.gitignore` file from R, because a file with a name that starts with a dot is hidden in Finder and File Explorer:
-
-```{r, eval=FALSE}
-file.edit(".gitignore")
-```
-
-Add one line at the bottom, and save the file:
+Check that you are in the right place with `pwd`, which prints the folder that the Terminal is in. From now on, run every Git command in this Terminal, in this folder. Then make the repository:
 
 ```
-data/raw/
+git init -b main
 ```
 
-`.gitignore` is a list of files and folders that Git should leave alone. The NEON files are large, and GitHub rejects any file over 100 MB. And we don't need them in the repository, because anyone can rebuild `data/raw` by running your download script. So the repository holds the code that gets the data, and not the data. For your own final project, the raw data files are small enough to commit, and committing them is the right choice, because you can't always download them again.
-
-**Move your Chapter 13 files in.** Your download script and the `.rds` files are in `neon-data`, which is next to this folder. In a path, `..` means "the folder above", as in Chapter 1, so `../neon-data` reaches the folder next door. Copy the files with `file.copy()`:
-
-```{r, eval=FALSE}
-file.copy(list.files("../neon-data/raw", full.names = TRUE), "data/raw")
-file.copy("../neon-data/01-download-neon.R", "scripts")
-
-list.files("data/raw")
-list.files("scripts")
-```
-
-`file.copy()` prints `TRUE` for each file that it copied, and the two `list.files()` lines should show all ten `.rds` files, and the script. Now open `scripts/01-download-neon.R`, and update the line that says where the files go, because they have moved from `raw` to `data/raw`:
-
-```{r, eval=FALSE}
-neon_dir <- file.path("data", "raw")
-```
-
-Now run the `library()` lines at the top of the script, and then the code from `sites <-` to the end of the loop. Select those lines, and press Ctrl+Enter (Cmd+Enter on a Mac). It should print `was already downloaded` for every product, and download nothing, because the files are already there. That tells you that the script works from the new folder.
-
-**Commit.** Ask Git what has changed:
+`git init` makes a hidden `.git` folder, where Git keeps its record of your project, and `-b main` names the main branch `main`, which is what GitHub expects. Now ask Git what it sees:
 
 ```
 git status
 ```
 
-It should list `.gitignore` and `scripts/`, and it should not list `data/raw`, which Git is now ignoring. Commit and push:
+It should list `.gitignore` and `scripts/` as untracked files, and it should **not** list `data/raw`, because Git is ignoring it. If `data/raw` or the `.rds` files are listed, stop. Check that `.gitignore` contains exactly `data/raw/`, and fix it before you go on. Then add the files, and make the first commit:
 
 ```
 git add .gitignore scripts
 git commit -m "Add NEON download script"
-git push
 ```
 
-The first time you push, Git asks you to log in. For **Username**, type your GitHub user name, not your email address. For **Password**, paste the **token** that you made. Nothing appears on the screen when you paste into a password prompt, so don't be alarmed, just press Enter. Your computer saves the token, so you won't be asked again.
+A **commit** is a saved snapshot of the files that you added, with a message that says what changed. Next, tell Git where the repository lives on GitHub. This is the address that GitHub showed you, with your own user name:
+
+```
+git remote add origin https://github.com/your-username/neon-streams.git
+```
+
+`origin` is the usual name for the copy on GitHub. Finally, push, which sends your commits to it:
+
+```
+git push -u origin main
+```
+
+The first time you push, Git asks you to log in. For **Username**, type your GitHub user name, not your email address. For **Password**, paste the **token** that you made. Nothing appears on the screen when you paste into a password prompt, so don't be alarmed, just press Enter. Your computer saves the token, so you won't be asked again. The `-u` remembers that `main` goes to `origin`, so from now on `git push` is enough.
 
 Open the repository on GitHub, and check that the script is there, and the data are not. From now on, we write each new script in `scripts`, and commit it when it works.
 
@@ -545,7 +547,8 @@ git push
 - **`Invalid username or token. Password authentication is not supported`, or `Authentication failed`.** Git sent something that GitHub doesn't accept. Check three things. The username must be your GitHub user name, not your email. The password must be the token, and not your GitHub password. And the token must still work: if it has expired, or you copied only part of it, make a new one. If Git keeps sending an old saved token, delete it, and push again so that it asks for a new one. On a Mac, run `printf "protocol=https\nhost=github.com\n\n" | git credential-osxkeychain erase` in the Terminal. On Windows, open **Credential Manager** from the Start menu, choose **Windows Credentials**, and remove the entries for `github.com`.
 - **`git: command not found`, or `'git' is not recognized`.** Git isn't installed, or RStudio was open when you installed it. Install it from git-scm.com, and restart RStudio.
 - **`fatal: not a git repository`.** The Terminal is in the wrong folder. Use `cd` to go to `neon-streams`, and check with `pwd`.
-- **`fatal: destination path ... already exists and is not an empty directory`.** You already have a folder with that name, perhaps from an earlier try. Delete it, or choose a different folder name, and clone again.
+- **`error: remote origin already exists`.** You ran `git remote add` twice. Run `git remote set-url origin https://github.com/your-username/neon-streams.git` to correct the address.
+- **`git push` says `rejected`, or `failed to push some refs`.** The repository on GitHub isn't empty, probably because you ticked **Add a README file** or chose a `.gitignore` when you made it. Delete the repository on GitHub, make it again with both left off, and run `git push -u origin main` again.
 - **`git status` lists the `.rds` files in `data/raw`.** The `.gitignore` line is missing or has a typo. It should be exactly `data/raw/`, on its own line. If you already ran `git add` on the files, run `git rm -r --cached data/raw` to unstage them, and then try again.
 - **`git push` is rejected because a file is too large.** A file over 100 MB got into a commit. Ask for help before you do anything else, because removing a large file from your history takes some care.
 - **`Error: object 'inv' not found`.** You haven't run the line that reads the data in this session. Run the script from the top.
