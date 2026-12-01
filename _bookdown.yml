@@ -18,6 +18,7 @@ rmd_files: [
   "13-getting-neon-data.Rmd",
   "14-nmds-analysis.Rmd",
   "15-nmds-fish-microbes.Rmd",
+  "16-habitat-and-report.Rmd",
   "assignments.Rmd"
 ]
 new_session: yes

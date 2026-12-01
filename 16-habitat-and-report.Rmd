@@ -1,0 +1,608 @@
+# Habitat and the Final Report
+
+> **Part 3 of 3**
+>
+> **Questions**
+>
+> - How do I summarize sensor data that is recorded every 15 or 30 minutes, so that it matches a site visit?
+> - How do I test whether habitat variables line up with the differences in an ordination?
+> - How do I turn an analysis into a report that can be rebuilt with one command?
+>
+> **Objectives**
+>
+> - Summarize sensor data for the 30 days before each site visit, using a join, `filter()`, and `summarise()`.
+> - Remove poor-quality sensor readings with NEON's quality flags.
+> - Fit habitat variables to an ordination with `envfit()`, and read its R squared and P values.
+> - Draw the fitted variables as arrows on a `ggplot2` ordination.
+> - Write an R Markdown report that includes figures, a table, and results from your analysis, and knit it to HTML.
+> - Commit the finished project to GitHub.
+
+In the last two classes we made a community matrix and an ordination for each group of organisms. The question that we started with was **do streams with different habitat have different communities?** In this chapter we answer it, and then write the answer as a report. By the end you will have a finished project in your repository, the same shape as the one that you'll make for your final project.
+
+## Reopening the project
+
+If you closed RStudio, set the working directory to your repository again, as in Chapter 15, and check that you are in the right place:
+
+```{r, eval=FALSE}
+# Mac
+setwd("/Users/yourname/Desktop/neon-streams")
+
+# Windows
+setwd("C:/Users/yourname/Desktop/neon-streams")
+
+list.files()
+#> [1] "data"    "output"  "scripts"
+```
+
+Start a new script, `scripts/06-habitat.R`, and begin it with the packages:
+
+```{r, eval=FALSE}
+library(tidyverse)
+library(vegan)
+```
+
+## Which habitat variables?
+
+NEON measures many things about a stream. For this analysis we use three variables that its **sensors** record all year, at all six sites:
+
+- **Water temperature**, in degrees C, every 30 minutes.
+- **Discharge**, the volume of water flowing past, in liters per second, every 15 minutes.
+- **PAR**, the photosynthetically active radiation at the water surface, which is the light that algae can use, every 30 minutes.
+
+NEON also has a rapid habitat assessment, but it covers only four of our six sites, so we would lose two sites. The sediment and riparian cover data would be good additions to your own project, and you could add them with the same steps that we use here.
+
+A sensor makes thousands of readings, and an ordination has one point for each **site visit**. So we need one number for each variable for each visit. We'll use the **average over the 30 days before the visit**. The animals and microbes that we collected were living in the stream during the weeks before we sampled them, so that's the habitat that they experienced, and not only what the water was like on that day.
+
+## The sensor data
+
+Read the files back in, and take the one table that we need out of each:
+
+```{r, eval=FALSE}
+temp <- readRDS("data/raw/water_temperature.rds")$TSW_30min
+flow <- readRDS("data/raw/discharge.rds")$csd_15_min
+light <- readRDS("data/raw/par.rds")$PARWS_30min
+```
+
+`$TSW_30min` takes the table called `TSW_30min` out of the list, as we did for the fish tables. Let's look at the temperature:
+
+```{r, eval=FALSE}
+temp %>%
+  select(siteID, horizontalPosition, startDateTime, surfWaterTempMean, finalQF) %>%
+  head(3)
+#>   siteID horizontalPosition       startDateTime surfWaterTempMean finalQF
+#> 1   HOPB                111 2024-01-01 00:00:00             3.764       0
+#> 2   HOPB                111 2024-01-01 00:30:00             3.735       0
+#> 3   HOPB                111 2024-01-01 01:00:00             3.709       0
+```
+
+Each row is a 30 minute average. `startDateTime` is the time that it started, and `surfWaterTempMean` is the temperature. Two other columns need an explanation.
+
+`horizontalPosition` tells us which sensor made the reading, because there are two sensors in each stream:
+
+```{r, eval=FALSE}
+temp %>%
+  count(siteID, horizontalPosition)
+#>    siteID horizontalPosition     n
+#> 1    HOPB                111 17568
+#> 2    HOPB                112 17568
+#> 3    LECO                101 17568
+#> 4    LECO                112 17568
+#> 5    LEWI                101 17568
+#> 6    LEWI                102 17568
+#> 7    MAYF                111 17568
+#> 8    MAYF                112 17568
+#> 9    POSE                101 17568
+#> 10   POSE                102 17568
+#> 11   WALK                101 17568
+#> 12   WALK                102 17568
+```
+
+There are 17,568 readings for each sensor, which is a year of 30 minute periods. We'll average the two sensors together, since both are measuring the same stream.
+
+`finalQF` is NEON's **final quality flag**. A sensor can fail, or be out of the water, or be dirty, and NEON marks such readings as `1`. Readings marked `0` passed all of NEON's checks:
+
+```{r, eval=FALSE}
+table(temp$finalQF)
+#>
+#>      0      1
+#> 197823  12993
+```
+
+About 6% of the temperature readings are flagged. We'll keep only the readings with a flag of `0`. Discharge and PAR have the same kind of flag, with different names, `dischargeFinalQF` and `PARFinalQF`.
+
+## The date of each site visit
+
+We need the date of each visit. The macroinvertebrate field data have the date of every sample, in `collectDate`. We'll make the same `bout` column as in Chapter 14, and take the date of the first sample in each visit, with `min()`:
+
+```{r, eval=FALSE}
+inv <- readRDS("data/raw/macroinvertebrates.rds")
+
+visits <- inv$inv_fieldData %>%
+  mutate(
+    month = month(collectDate),
+    bout = case_when(
+      month %in% c(3, 4) ~ "spring",
+      month == 7 ~ "summer",
+      month %in% c(9, 10) ~ "fall"
+    )
+  ) %>%
+  group_by(siteID, bout) %>%
+  summarise(visit_date = min(collectDate), .groups = "drop")
+
+visits
+#> # A tibble: 18 x 3
+#>   siteID bout   visit_date
+#>   <chr>  <chr>  <dttm>
+#> 1 HOPB   fall   2024-10-07 13:01:00
+#> 2 HOPB   spring 2024-04-22 13:16:00
+#> 3 HOPB   summer 2024-07-16 12:50:00
+#> # i 15 more rows
+```
+
+All eight samples in a visit were collected on the same day, so `min()` gives the date and time of that visit. The microbes were sampled on slightly different days, up to eight days from these dates. A difference of a week or so changes an average over 30 days only a little, so we'll use these dates for the microbes as well.
+
+## The 30 days before each visit
+
+Here is the plan for each sensor:
+
+1. Keep the good readings.
+2. Pair every reading with the visits to its site.
+3. Keep the readings from the 30 days before the visit.
+4. Average them for each visit.
+
+For step 2 we use `inner_join()` with `by = "siteID"`. A join matches rows with the same site. Each reading at a site matches all three visits to that site, so each reading appears three times, once for each visit. That's what we want, so we have to tell R that it's not a mistake, with `relationship = "many-to-many"`:
+
+```{r, eval=FALSE}
+temp_good <- temp %>%
+  filter(finalQF == 0) %>%
+  inner_join(visits, by = "siteID", relationship = "many-to-many")
+
+dim(temp_good)
+#> [1] 593469     18
+```
+
+There are 197,823 good readings, and we have 593,469 rows, which is about three times as many. For step 3 we compare each reading's time to the visit. Times in R can be subtracted from, with the answer in **seconds**, so 30 days is `30 * 24 * 60 * 60` seconds. We keep the readings that started within 30 days before the visit, and before the visit itself:
+
+```{r, eval=FALSE}
+temp_window <- temp_good %>%
+  filter(startDateTime >= visit_date - 30 * 24 * 60 * 60,
+         startDateTime < visit_date)
+
+dim(temp_window)
+#> [1] 49270    18
+
+temp_window %>%
+  count(siteID, bout) %>%
+  head(3)
+#>   siteID   bout    n
+#> 1   HOPB   fall 2795
+#> 2   HOPB spring 2850
+#> 3   HOPB summer 2868
+```
+
+There are about 2,800 readings for each visit. Thirty days with two sensors would be 2,880, so almost all of the readings were good. Step 4 is `group_by()` and `summarise()`, as before:
+
+```{r, eval=FALSE}
+temp_visit <- temp_window %>%
+  group_by(siteID, bout) %>%
+  summarise(temperature = mean(surfWaterTempMean, na.rm = TRUE), .groups = "drop")
+
+head(temp_visit, 3)
+#> # A tibble: 3 x 3
+#>   siteID bout   temperature
+#>   <chr>  <chr>        <dbl>
+#> 1 HOPB   fall         15.1
+#> 2 HOPB   spring        6.15
+#> 3 HOPB   summer       20.9
+```
+
+`na.rm = TRUE` makes `mean()` ignore any missing values. HOPB's streams were about 6 degrees in the month before the spring visit, and about 21 degrees before the summer visit.
+
+Discharge and PAR need the same four steps, with their own column names, all in one go:
+
+```{r, eval=FALSE}
+flow_visit <- flow %>%
+  filter(dischargeFinalQF == 0) %>%
+  inner_join(visits, by = "siteID", relationship = "many-to-many") %>%
+  filter(startDateTime >= visit_date - 30 * 24 * 60 * 60,
+         startDateTime < visit_date) %>%
+  group_by(siteID, bout) %>%
+  summarise(discharge = mean(dischargeContinuous, na.rm = TRUE), .groups = "drop")
+
+light_visit <- light %>%
+  filter(PARFinalQF == 0) %>%
+  inner_join(visits, by = "siteID", relationship = "many-to-many") %>%
+  filter(startDateTime >= visit_date - 30 * 24 * 60 * 60,
+         startDateTime < visit_date) %>%
+  group_by(siteID, bout) %>%
+  summarise(par = mean(PARMean, na.rm = TRUE), .groups = "drop")
+```
+
+Now join the three summaries to the visits, so that there is one table, with a row for each visit:
+
+```{r, eval=FALSE}
+habitat <- visits %>%
+  left_join(temp_visit, by = c("siteID", "bout")) %>%
+  left_join(flow_visit, by = c("siteID", "bout")) %>%
+  left_join(light_visit, by = c("siteID", "bout"))
+
+habitat %>%
+  select(-visit_date) %>%
+  mutate(across(c(temperature, discharge, par), ~ round(.x, 1)))
+#> # A tibble: 18 x 5
+#>    siteID bout   temperature discharge   par
+#>    <chr>  <chr>        <dbl>     <dbl> <dbl>
+#>  1 HOPB   fall          15.1      17.6  11.7
+#>  2 HOPB   spring         6.2     703.   123.
+#>  3 HOPB   summer        20.9      69.8  11.8
+#>  4 LECO   fall          16.7      89.9  26.4
+#>  5 LECO   spring         9        90.3 142.
+#>  6 LECO   summer        18.8      56.8  38.5
+#>  7 LEWI   fall          14.4      31.1  22.9
+#>  8 LEWI   spring        10.4      93.6 150.
+#>  9 LEWI   summer        19        24.9   7.6
+#> 10 MAYF   fall          17.3      39.9  10
+#> 11 MAYF   spring        15.5     300.   41.3
+#> 12 MAYF   summer        23.9     112.   20.1
+#> 13 POSE   fall          15.9       8.3  31.2
+#> 14 POSE   spring         6.4      16    118.
+#> 15 POSE   summer        20.8       2.1  69.7
+#> 16 WALK   fall          15.5       4.5  18
+#> 17 WALK   spring        12.3      24.3 118.
+#> 18 WALK   summer        16.9       3.6  12.9
+```
+
+`across()` applies the same function to several columns, and `~ round(.x, 1)` rounds each of them to one decimal place. This is only so that the table prints neatly. You can see how the habitat changes from season to season. The water is cold in spring, and warm in summer. PAR is highest in spring, and low in summer, probably because the leaves of the trees along the bank have come out.
+
+### Preparing the variables
+
+Discharge ranges from 2 liters per second at POSE to 700 at HOPB, which is more than a hundred-fold difference. A few very large values would have too much influence on the analysis, so we take the logarithm, with `log10()`. A change of 1 in `log10` is a tenfold change in discharge. Then we save the table, and check how the variables relate to each other:
+
+```{r, eval=FALSE}
+habitat <- habitat %>%
+  mutate(log_discharge = log10(discharge))
+
+saveRDS(habitat, "data/processed/habitat.rds")
+
+round(cor(habitat[, c("temperature", "log_discharge", "par")]), 2)
+#>               temperature log_discharge   par
+#> temperature          1.00         -0.27 -0.77
+#> log_discharge        -0.27          1.00  0.29
+#> par                  -0.77          0.29  1.00
+```
+
+`cor()` gives the correlation between each pair of variables, from -1 to 1. Temperature and PAR are strongly negatively correlated, -0.77, because both follow the seasons: the water is warm in summer, when the light that reaches it is low. This means that we can't separate their effects, and we should keep that in mind when we read the results.
+
+## Fitting habitat to the ordination
+
+`envfit()` asks, for each habitat variable, **can the position of the points on the ordination predict it?** It finds the direction on the plot in which the variable increases fastest, and measures how well the positions of the points follow it:
+
+- The **R squared** is the fraction of the variable that the positions explain. It goes from 0, when the points tell us nothing about the variable, to 1, when they predict it perfectly.
+- The **P value** comes from a **permutation test**. R shuffles the values of the variable among the site visits 999 times, and finds the R squared each time. The P value is the fraction of the shuffles that did as well as the real data. A small P value means that the real pattern would be unusual if the variable had nothing to do with the communities.
+
+We start with the macroinvertebrates. Read in the ordination and its labels, and make a table of habitat variables in the **same order as the rows of the ordination**. This is important, because `envfit()` matches them by position, and not by name:
+
+```{r, eval=FALSE}
+labels <- readRDS("data/processed/macroinvertebrate_labels.rds")
+nmds <- readRDS("data/processed/macroinvertebrate_nmds.rds")
+
+env <- labels %>%
+  left_join(habitat, by = c("siteID", "bout")) %>%
+  select(temperature, log_discharge, par) %>%
+  as.data.frame()
+
+rownames(env) <- paste(labels$siteID, labels$bout, sep = "_")
+
+identical(rownames(env), rownames(scores(nmds, display = "sites")))
+#> [1] TRUE
+```
+
+`left_join()` starts from `labels`, so the rows stay in the order of the matrix. The last line checks that the names of the rows of `env` are identical to those of the ordination, and the `TRUE` says they are. Now fit them. `set.seed()` makes the shuffling repeatable:
+
+```{r, eval=FALSE}
+set.seed(42)
+ef <- envfit(nmds, env, permutations = 999)
+ef
+#>
+#> ***VECTORS
+#>
+#>                  NMDS1    NMDS2     r2 Pr(>r)
+#> temperature    0.89844 -0.43910 0.1253  0.376
+#> log_discharge  0.02732 -0.99963 0.1248  0.378
+#> par           -0.91827  0.39596 0.0667  0.613
+#> Permutation: free
+#> Number of permutations: 999
+```
+
+Each row is a habitat variable. `NMDS1` and `NMDS2` give the direction that the variable increases in, `r2` is the R squared, and `Pr(>r)` is the P value. The R squared values are low, from 0.07 to 0.13, and the P values are all well above 0.05. None of the habitat variables lines up with the macroinvertebrate ordination.
+
+### Drawing the arrows
+
+We draw each variable as an arrow on the ordination, pointing in the direction that the variable increases. `scores()` gives the arrows from the fit. Their lengths are already scaled by how well each variable fits. `ordiArrowMul()` finds a number to multiply them by, so that they fill the plot:
+
+```{r, eval=FALSE}
+arrows_df <- as.data.frame(scores(ef, display = "vectors")) %>%
+  mutate(variable = rownames(.))
+
+mul <- ordiArrowMul(ef)
+
+scores_df <- as.data.frame(scores(nmds, display = "sites")) %>%
+  mutate(site = labels$siteID, bout = labels$bout)
+```
+
+The plot has the points from Chapter 15, and two new layers. `geom_segment()` draws a line from a start to an end, and with `arrow()` it ends with an arrowhead. `geom_text()` writes the name at the end. The arrows come from a different table than the points, so each of these layers has its own `data =`, and `inherit.aes = FALSE` tells it not to use the `aes()` from `ggplot()`. We also widen the x axis a little, so that long names aren't cut off:
+
+```{r, eval=FALSE}
+p_inv_env <- ggplot(scores_df, aes(x = NMDS1, y = NMDS2)) +
+  geom_point(aes(color = site, shape = bout), size = 3) +
+  geom_segment(
+    data = arrows_df %>% mutate(NMDS1 = NMDS1 * mul, NMDS2 = NMDS2 * mul),
+    aes(x = 0, y = 0, xend = NMDS1, yend = NMDS2),
+    arrow = arrow(length = unit(0.2, "cm")), inherit.aes = FALSE
+  ) +
+  geom_text(
+    data = arrows_df %>% mutate(NMDS1 = NMDS1 * mul * 1.1, NMDS2 = NMDS2 * mul * 1.1),
+    aes(x = NMDS1, y = NMDS2, label = variable), size = 3, inherit.aes = FALSE
+  ) +
+  coord_equal() +
+  scale_x_continuous(expand = expansion(mult = 0.2)) +
+  theme_bw()
+
+p_inv_env
+
+ggsave("output/figures/macroinvertebrate-envfit.png", p_inv_env,
+       width = 6.5, height = 5, dpi = 300)
+```
+
+The temperature arrow points toward MAYF, which was the warmest site at every visit, but the temperature of the other sites changes so much with the season that the fit is weak. None of the arrows points toward LEWI, the other site that stands apart. This agrees with the P values.
+
+## The microbes
+
+The microbes have 17 site visits, because WALK has no fall sample. We do the same steps with their labels and ordination. Because `left_join()` starts from the microbe labels, the habitat table is cut down to the 17 visits that the microbes have:
+
+```{r, eval=FALSE}
+mic_labels <- readRDS("data/processed/microbe_labels.rds")
+mic_nmds <- readRDS("data/processed/microbe_nmds.rds")
+
+mic_env <- mic_labels %>%
+  left_join(habitat, by = c("siteID", "bout")) %>%
+  select(temperature, log_discharge, par) %>%
+  as.data.frame()
+
+rownames(mic_env) <- paste(mic_labels$siteID, mic_labels$bout, sep = "_")
+
+anyNA(mic_env)
+#> [1] FALSE
+
+set.seed(42)
+mic_ef <- envfit(mic_nmds, mic_env, permutations = 999)
+mic_ef
+#>
+#> ***VECTORS
+#>
+#>                  NMDS1    NMDS2     r2 Pr(>r)
+#> temperature   -0.93150  0.36374 0.1680  0.285
+#> log_discharge -0.42866 -0.90347 0.3476  0.053 .
+#> par            0.94871 -0.31615 0.2232  0.174
+#> ---
+#> Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
+#> Permutation: free
+#> Number of permutations: 999
+```
+
+`anyNA()` checks for missing values, and `FALSE` means that none of the visits lost a habitat value. For the microbes, discharge has the best fit, with an R squared of 0.35 and a P value of 0.053, which is just above the usual cutoff of 0.05. The `.` next to it marks P values below 0.1. Temperature and PAR are not significant. The plot is the same as before, with the microbe objects:
+
+```{r, eval=FALSE}
+mic_arrows <- as.data.frame(scores(mic_ef, display = "vectors")) %>%
+  mutate(variable = rownames(.))
+
+mic_mul <- ordiArrowMul(mic_ef)
+
+mic_scores <- as.data.frame(scores(mic_nmds, display = "sites")) %>%
+  mutate(site = mic_labels$siteID, bout = mic_labels$bout)
+
+p_mic_env <- ggplot(mic_scores, aes(x = NMDS1, y = NMDS2)) +
+  geom_point(aes(color = site, shape = bout), size = 3) +
+  geom_segment(
+    data = mic_arrows %>% mutate(NMDS1 = NMDS1 * mic_mul, NMDS2 = NMDS2 * mic_mul),
+    aes(x = 0, y = 0, xend = NMDS1, yend = NMDS2),
+    arrow = arrow(length = unit(0.2, "cm")), inherit.aes = FALSE
+  ) +
+  geom_text(
+    data = mic_arrows %>% mutate(NMDS1 = NMDS1 * mic_mul * 1.1, NMDS2 = NMDS2 * mic_mul * 1.1),
+    aes(x = NMDS1, y = NMDS2, label = variable), size = 3, inherit.aes = FALSE
+  ) +
+  coord_equal() +
+  scale_x_continuous(expand = expansion(mult = 0.2)) +
+  theme_bw()
+
+p_mic_env
+
+ggsave("output/figures/microbe-envfit.png", p_mic_env,
+       width = 6.5, height = 5, dpi = 300)
+```
+
+The `log_discharge` arrow points toward the bottom of the plot, where the HOPB and LECO visits are. POSE, which had the lowest discharge, is in the opposite direction, at the top.
+
+### What the results say
+
+We asked whether habitat lines up with community differences, and for the three sensor variables the answer is **not clearly**. None of the three was significant for the macroinvertebrates, and for the microbes discharge came close, but didn't reach 0.05. It's worth being careful about why:
+
+- The sensor variables change with the **season** within each site, from 6 to 21 degrees at HOPB. The communities differ most **among sites**, with MAYF and LEWI far from the rest. A variable that mostly changes with the season can't explain differences among sites.
+- There are only 17 or 18 site visits, and the three visits to one site are not independent of each other. The permutation test shuffles the visits as though they were, so the P values are probably too optimistic, and not too cautious.
+- Temperature and PAR are strongly correlated, so we can't say which of them matters.
+- `envfit()` finds a relationship, not a cause.
+
+A null result is still a result, and a report should say it plainly. It also says what to try next: habitat that differs among sites, such as the rapid habitat assessment, the sediment, or the riparian vegetation.
+
+Now collect the results into a table, and save it, for the report:
+
+```{r, eval=FALSE}
+results <- bind_rows(
+  data.frame(community = "Macroinvertebrates", variable = names(ef$vectors$r),
+             r2 = ef$vectors$r, p = ef$vectors$pvals),
+  data.frame(community = "Microbes", variable = names(mic_ef$vectors$r),
+             r2 = mic_ef$vectors$r, p = mic_ef$vectors$pvals)
+) %>%
+  mutate(r2 = round(r2, 2))
+
+rownames(results) <- NULL
+results
+#>            community      variable   r2     p
+#> 1 Macroinvertebrates   temperature 0.13 0.376
+#> 2 Macroinvertebrates log_discharge 0.12 0.378
+#> 3 Macroinvertebrates           par 0.07 0.613
+#> 4           Microbes   temperature 0.17 0.285
+#> 5           Microbes log_discharge 0.35 0.053
+#> 6           Microbes           par 0.22 0.174
+
+dir.create("output/tables")
+write.csv(results, "output/tables/envfit-results.csv", row.names = FALSE)
+```
+
+`bind_rows()` stacks the two tables, as it did for the fish. `write.csv()` saves a table as a text file that opens in any program, and `row.names = FALSE` leaves out the row numbers. Save the script, then commit and push:
+
+```
+git add scripts data/processed output
+git commit -m "Fit habitat variables to the ordinations"
+git push
+```
+
+## Writing the report
+
+The analysis is finished, but the conclusions are only in your Console. A report puts the question, the methods, the figures, and the answer in one document. We'll write it in **R Markdown**, which is a text file that mixes text with R code. When you **knit** it, R runs the code, and puts the results in an HTML page that you can open in a browser, send to someone, or attach to a paper.
+
+Make a new folder for it. In R:
+
+```{r, eval=FALSE}
+dir.create("reports")
+```
+
+Then choose **File > New File > R Markdown**, click **OK** without changing anything, and save it as `reports/report.Rmd`. RStudio fills the file with an example. Select everything in it, delete it, and paste in this:
+
+````markdown
+---
+title: "Do streams with different habitat have different communities?"
+author: "Your Name"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE)
+library(tidyverse)
+inv_nmds <- readRDS("../data/processed/macroinvertebrate_nmds.rds")
+mic_nmds <- readRDS("../data/processed/microbe_nmds.rds")
+results <- read.csv("../output/tables/envfit-results.csv")
+```
+
+## Question
+
+Do streams with different habitat have different communities? We use data from six NEON stream sites (HOPB, LECO, LEWI, MAYF, POSE, and WALK), sampled in spring, summer, and fall of 2024.
+
+## Methods
+
+We used three kinds of data from NEON: macroinvertebrates, benthic microbes, and fish. For each, we made a community matrix with one row for each site visit. Macroinvertebrates were counted at the lowest practical taxonomic unit and converted to density per square meter. Microbes were 16S bacteria and archaea, summarized as relative abundance at the genus level, and averaged over the samples in each site visit. We ordinated each matrix with non-metric multidimensional scaling (NMDS) on Bray-Curtis dissimilarities.
+
+For habitat, we used three sensor measurements: water temperature, discharge, and photosynthetically active radiation (PAR). We averaged each over the 30 days before the site visit. We fitted the habitat variables to the ordinations with `envfit()`, using 999 permutations.
+
+## Results
+
+The macroinvertebrate ordination had a stress of `r round(inv_nmds$stress, 2)`, and the microbe ordination had a stress of `r round(mic_nmds$stress, 2)`. The fish data could not be ordinated, because the communities at the sites shared too few species.
+
+```{r inv-fig, out.width = "80%", fig.cap = "NMDS of macroinvertebrate communities, with habitat variables fitted as arrows."}
+knitr::include_graphics("../output/figures/macroinvertebrate-envfit.png")
+```
+
+```{r mic-fig, out.width = "80%", fig.cap = "NMDS of microbe communities, with habitat variables fitted as arrows."}
+knitr::include_graphics("../output/figures/microbe-envfit.png")
+```
+
+```{r table}
+knitr::kable(results, col.names = c("Community", "Variable", "R squared", "P"),
+             caption = "How well each habitat variable fits each ordination.")
+```
+
+## Discussion
+
+None of the three habitat variables fitted the macroinvertebrate ordination significantly. For the microbes, discharge was the closest, with an R squared of 0.35 and a P value of 0.053, which is not below 0.05. The sensor variables change a lot from season to season within a site, while the communities differ more among sites, so these variables do not line up with the main differences in the ordinations. Habitat that differs among sites, such as the substrate or the riparian cover, may do better, and the NEON data include them. With only 17 or 18 site visits, and visits to the same site that are not independent, we should not read much into small differences in P values.
+````
+
+Put your own name in the `author` line. The file has four kinds of parts:
+
+- The block between the `---` lines at the top is the **header**. It sets the title, the author, and the date, and `output: html_document` says what to make. The date is a piece of R code, which is why it's inside backticks and starts with `r`.
+- The `#` lines and the paragraphs are plain text, written in Markdown. `##` makes a heading.
+- A block that starts with ` ```{r} ` and ends with ` ``` ` is an R **chunk**. R runs it when you knit, and puts what it makes in the report. The words after `r`, such as `inv-fig`, are names for the chunks. The first chunk loads the packages and reads the saved results. `echo = FALSE` in it tells R to show the output of chunks, but not their code, which is what a reader of a report wants.
+- `` `r round(inv_nmds$stress, 2)` `` in the middle of a sentence is **inline code**. R runs it and writes the answer into the sentence. If your ordination changes, the number in the report changes with it, and you don't have to retype it.
+
+One more thing to notice is the paths, which start with `../`. When R knits the file, it works in the folder that the file is in, which is `reports`. Our data are in the folder above that, and `..` means "the folder above", so `../data/processed` reaches `data/processed`.
+
+To knit, click the **Knit** button at the top of the editor. A preview opens, and an HTML file, `report.html`, is saved next to `report.Rmd`. You can also knit from the Console, which is the better way to do it in a script:
+
+```{r, eval=FALSE}
+rmarkdown::render("reports/report.Rmd")
+```
+
+`rmarkdown::render()` takes the path to the file, and makes the HTML. Open `reports/report.html` and read it. The two figures, the table, and the numbers for the stress should all be there. If you change the analysis, run the scripts again, knit again, and the report is up to date.
+
+Commit the report and push it:
+
+```
+git add reports
+git commit -m "Add the report"
+git push
+```
+
+On GitHub, open the `reports` folder to check that both files are there. GitHub shows the HTML file as code. To read it as a page, download it and open it in a browser.
+
+## The finished project
+
+Look at what is in your repository now:
+
+```
+neon-streams/
+  .gitignore
+  scripts/
+    01-download-neon.R
+    02-macroinvertebrates.R
+    03-plot-macroinvertebrates.R
+    04-fish.R
+    05-microbes.R
+    06-habitat.R
+  data/
+    raw/                  (on your computer only)
+    processed/
+  output/
+    figures/
+    tables/
+  reports/
+    report.Rmd
+    report.html
+```
+
+Anyone who has this repository and a NEON token can rebuild the project. They run `01-download-neon.R` to get `data/raw`, then the other scripts in order, and then knit the report. The scripts say what was done, the folders say where things are, and Git records how it changed. That's what *reproducible* means, and it's what your final project should look like. The data in this repository answer one version of the question. A different choice of habitat variables, the lowest taxonomic unit, or the time window would give a different answer, and your scripts make it easy to try.
+
+## If something goes wrong
+
+- **`Error: object 'habitat' not found`, or `'visits' not found`.** You haven't run the earlier lines of this script in this session. Run the script from the top.
+- **A warning about `many-to-many` when joining.** The `relationship = "many-to-many"` is missing from the `inner_join()`. We want that kind of join here.
+- **`dim(temp_window)` has 0 rows.** The `filter()` removed everything. Check that `visit_date` is a date and time, and that `startDateTime` is too. If they are text, convert them with `as.POSIXct()`.
+- **`envfit()` says that the number of rows doesn't match.** The habitat table doesn't have one row for each row of the ordination. Check `nrow(env)` against `nrow(scores(nmds, display = "sites"))`, and make sure you started the join from the labels.
+- **The P values are a little different from ours.** The permutations are random. Run `set.seed(42)` immediately before `envfit()`, as we did.
+- **A warning from `dir.create()` that the folder already exists.** The folder is already there, so it isn't a problem.
+- **Knitting fails with `cannot open file '../data/...'`.** The path is wrong. Paths in the `.Rmd` file are relative to the `reports` folder, so they start with `../`. Make sure that the report is saved in `reports`, and not the main folder.
+- **Knitting fails with `there is no package called ...`.** Install it with `install.packages()`, and knit again.
+- **The figure isn't in the report.** The report uses the saved PNG files. Make sure that `ggsave()` ran, and that the file is in `output/figures`.
+- **The report shows the code as well.** `echo = FALSE` is missing from the first chunk.
+
+## Key points
+
+- Sensor data has thousands of readings for each site visit, so summarize it. Pair the readings with the visits by site, keep the ones in a time window, and use `group_by()` and `summarise()`.
+- NEON gives a quality flag for each sensor reading. Keep only the readings that passed, with a flag of 0.
+- Take the logarithm of a variable that spans orders of magnitude, such as discharge.
+- `envfit()` asks whether the positions of the points on an ordination predict a variable. The R squared says how well, and a permutation test gives the P value.
+- The rows of the habitat table must be in the same order as the rows of the ordination, so build it by joining from the labels, and check it.
+- Arrows on an ordination show the direction that a variable increases in, and a longer arrow is a better fit.
+- A result that isn't significant is still a result. Say what you found, and why it might have happened.
+- An R Markdown report mixes text and code, and knitting rebuilds it from your saved results. Inline code keeps the numbers in the text in step with the analysis.
+- A finished project has scripts, data, output, and a report, in folders with clear names, all in Git.
