@@ -318,17 +318,25 @@ Each row is a habitat variable. `NMDS1` and `NMDS2` give the direction that the 
 
 ### Drawing the arrows
 
-We draw each variable as an arrow on the ordination, pointing in the direction that the variable increases. `scores()` gives the arrows from the fit. Their lengths are already scaled by how well each variable fits. `ordiArrowMul()` finds a number to multiply them by, so that they fill the plot:
+We draw each variable as an arrow on the ordination, pointing in the direction that the variable increases. The fit keeps each arrow as a direction with a length of 1, and its R squared. We shrink each arrow by the square root of its R squared, so that a variable that fits better has a longer arrow. Then we multiply all of the arrows by one number, so that the longest of them reaches 80% of the way to the farthest point. We work this number out ourselves, from the positions of the points. vegan has a function for it, `ordiArrowMul()`, but it measures whatever plot is currently open in RStudio, so it gives different answers on different computers, and on some it makes arrows that are too small to see.
 
 ```{r, eval=FALSE}
-arrows_df <- as.data.frame(scores(ef, display = "vectors")) %>%
-  mutate(variable = rownames(.))
-
-mul <- ordiArrowMul(ef)
-
 scores_df <- as.data.frame(scores(nmds, display = "sites")) %>%
   mutate(site = labels$siteID, bout = labels$bout)
+
+arrows_df <- as.data.frame(ef$vectors$arrows) %>%
+  mutate(variable = rownames(.),
+         NMDS1 = NMDS1 * sqrt(ef$vectors$r),
+         NMDS2 = NMDS2 * sqrt(ef$vectors$r))
+
+mul <- 0.8 * max(abs(scores_df[, c("NMDS1", "NMDS2")])) /
+  max(sqrt(arrows_df$NMDS1^2 + arrows_df$NMDS2^2))
+
+mul
+#> [1] 2.784724
 ```
+
+`ef$vectors$arrows` has the direction of each variable, and `ef$vectors$r` has its R squared. `max(abs(...))` is the largest coordinate of any point, and the last line divides by the length of the longest arrow.
 
 The plot has the points from Chapter 15, and two new layers. `geom_segment()` draws a line from a start to an end, and with `arrow()` it ends with an arrowhead. `geom_text()` writes the name at the end. The arrows come from a different table than the points, so each of these layers has its own `data =`, and `inherit.aes = FALSE` tells it not to use the `aes()` from `ggplot()`. We also widen the x axis a little, so that long names aren't cut off:
 
@@ -393,13 +401,16 @@ mic_ef
 `anyNA()` checks for missing values, and `FALSE` means that none of the visits lost a habitat value. For the microbes, discharge has the best fit, with an R squared of 0.35 and a P value of 0.053, which is just above the usual cutoff of 0.05. The `.` next to it marks P values below 0.1. Temperature and PAR are not significant. The plot is the same as before, with the microbe objects:
 
 ```{r, eval=FALSE}
-mic_arrows <- as.data.frame(scores(mic_ef, display = "vectors")) %>%
-  mutate(variable = rownames(.))
-
-mic_mul <- ordiArrowMul(mic_ef)
-
 mic_scores <- as.data.frame(scores(mic_nmds, display = "sites")) %>%
   mutate(site = mic_labels$siteID, bout = mic_labels$bout)
+
+mic_arrows <- as.data.frame(mic_ef$vectors$arrows) %>%
+  mutate(variable = rownames(.),
+         NMDS1 = NMDS1 * sqrt(mic_ef$vectors$r),
+         NMDS2 = NMDS2 * sqrt(mic_ef$vectors$r))
+
+mic_mul <- 0.8 * max(abs(mic_scores[, c("NMDS1", "NMDS2")])) /
+  max(sqrt(mic_arrows$NMDS1^2 + mic_arrows$NMDS2^2))
 
 p_mic_env <- ggplot(mic_scores, aes(x = NMDS1, y = NMDS2)) +
   geom_point(aes(color = site, shape = bout), size = 3) +
@@ -589,6 +600,7 @@ Anyone who has this repository and a NEON token can rebuild the project. They ru
 - **`dim(temp_window)` has 0 rows.** The `filter()` removed everything. Check that `visit_date` is a date and time, and that `startDateTime` is too. If they are text, convert them with `as.POSIXct()`.
 - **`envfit()` says that the number of rows doesn't match.** The habitat table doesn't have one row for each row of the ordination. Check `nrow(env)` against `nrow(scores(nmds, display = "sites"))`, and make sure you started the join from the labels.
 - **The P values are a little different from ours.** The permutations are random. Run `set.seed(42)` immediately before `envfit()`, as we did.
+- **The arrows are tiny, or all at the center.** The arrows were scaled with `ordiArrowMul()`, which depends on the plot that is open. Use the `mul` calculation in this chapter, which doesn't.
 - **A warning from `dir.create()` that the folder already exists.** The folder is already there, so it isn't a problem.
 - **Knitting fails with `cannot open file '../data/...'`.** The path is wrong. Paths in the `.Rmd` file are relative to the `reports` folder, so they start with `../`. Make sure that the report is saved in `reports`, and not the main folder.
 - **Knitting fails with `there is no package called ...`.** Install it with `install.packages()`, and knit again.
