@@ -484,11 +484,11 @@ Then choose **File > New File > R Markdown**, click **OK** without changing anyt
 ---
 title: "Do streams with different habitat have different communities?"
 author: "Your Name"
-date: "`r Sys.Date()`"
+date: "`r knitr::inline_expr('Sys.Date()')`"
 output: html_document
 ---
 
-```{r setup, include=FALSE}
+`r ''````{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = FALSE)
 library(tidyverse)
 inv_nmds <- readRDS("../data/processed/macroinvertebrate_nmds.rds")
@@ -508,17 +508,17 @@ For habitat, we used three sensor measurements: water temperature, discharge, an
 
 ## Results
 
-The macroinvertebrate ordination had a stress of `r round(inv_nmds$stress, 2)`, and the microbe ordination had a stress of `r round(mic_nmds$stress, 2)`. The fish data could not be ordinated, because the communities at the sites shared too few species.
+The macroinvertebrate ordination had a stress of `r knitr::inline_expr('round(inv_nmds$stress, 2)')`, and the microbe ordination had a stress of `r knitr::inline_expr('round(mic_nmds$stress, 2)')`. The fish data could not be ordinated, because the communities at the sites shared too few species.
 
-```{r inv-fig, out.width = "80%", fig.cap = "NMDS of macroinvertebrate communities, with habitat variables fitted as arrows."}
+`r ''````{r inv-fig, out.width = "80%", fig.cap = "NMDS of macroinvertebrate communities, with habitat variables fitted as arrows."}
 knitr::include_graphics("../output/figures/macroinvertebrate-envfit.png")
 ```
 
-```{r mic-fig, out.width = "80%", fig.cap = "NMDS of microbe communities, with habitat variables fitted as arrows."}
+`r ''````{r mic-fig, out.width = "80%", fig.cap = "NMDS of microbe communities, with habitat variables fitted as arrows."}
 knitr::include_graphics("../output/figures/microbe-envfit.png")
 ```
 
-```{r table}
+`r ''````{r table}
 knitr::kable(results, col.names = c("Community", "Variable", "R squared", "P"),
              caption = "How well each habitat variable fits each ordination.")
 ```
@@ -533,7 +533,7 @@ Put your own name in the `author` line. The file has four kinds of parts:
 - The block between the `---` lines at the top is the **header**. It sets the title, the author, and the date, and `output: html_document` says what to make. The date is a piece of R code, which is why it's inside backticks and starts with `r`.
 - The `#` lines and the paragraphs are plain text, written in Markdown. `##` makes a heading.
 - A block that starts with ` ```{r} ` and ends with ` ``` ` is an R **chunk**. R runs it when you knit, and puts what it makes in the report. The words after `r`, such as `inv-fig`, are names for the chunks. The first chunk loads the packages and reads the saved results. `echo = FALSE` in it tells R to show the output of chunks, but not their code, which is what a reader of a report wants.
-- `` `r round(inv_nmds$stress, 2)` `` in the middle of a sentence is **inline code**. R runs it and writes the answer into the sentence. If your ordination changes, the number in the report changes with it, and you don't have to retype it.
+- `r knitr::inline_expr('round(inv_nmds$stress, 2)')` in the middle of a sentence is **inline code**. R runs it and writes the answer into the sentence. If your ordination changes, the number in the report changes with it, and you don't have to retype it.
 
 One more thing to notice is the paths, which start with `../`. When R knits the file, it works in the folder that the file is in, which is `reports`. Our data are in the folder above that, and `..` means "the folder above", so `../data/processed` reaches `data/processed`.
 
